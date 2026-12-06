@@ -37,7 +37,7 @@ function columnWidths(width, count) {
 export async function schedulePdf(shifts) {
   const doc = new PDFDocument({
     size: 'A4', margins: { top: margin, bottom: margin, left: margin, right: margin },
-    autoFirstPage: false, bufferPages: true, info: { Title: 'Escala de limpeza' },
+    autoFirstPage: false, info: { Title: 'Escala de limpeza' },
   });
   const chunks = [];
   const output = new Promise((resolve, reject) => {
@@ -77,19 +77,12 @@ export async function schedulePdf(shifts) {
       y = drawHeader(y);
       section.rows.forEach((row, index) => {
         if (y + heights[index] > bottom) y = drawHeader(addPage(shift));
-        y = drawRow(doc, y, row, widths, { height: heights[index], fill: index % 2 ? '#F7FAF7' : '#FFFFFF' });
+        y = drawRow(doc, y, row, widths, { height: heights[index], fill: index % 2 ? '#F7FAF7' : '#FFFFFF', center: true });
       });
       y += 9;
     }
   }
 
-  const { count } = doc.bufferedPageRange();
-  for (let index = 0; index < count; index += 1) {
-    doc.switchToPage(index);
-    doc.fillColor('#52645B').font('Helvetica').fontSize(8)
-      .text(`Página ${index + 1} de ${count}`, doc.page.width - margin - 75, doc.page.height - margin - 13,
-        { width: 75, align: 'right', lineBreak: false });
-  }
   doc.end();
   return output;
 }

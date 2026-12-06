@@ -228,7 +228,7 @@ export async function submitRegistration(eventId, _, form) {
     const result = await register(eventId, { ...volunteer, shiftIds });
     if (result.status === 'closed') return { error: 'As inscrições para este evento estão encerradas.' };
     if (result.status === 'unavailable') return { error: 'Os turnos mudaram. Atualize a página e selecione novamente.' };
-    return { success: 'Inscrição recebida.', slots: result.slots };
+    return { success: 'Inscrição recebida.' };
   } catch (error) {
     console.error('Falha ao salvar inscrição', error.code);
     return { error: 'Não foi possível enviar a inscrição. Tente novamente.' };

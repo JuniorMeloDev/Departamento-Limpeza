@@ -28,7 +28,7 @@ function tableRow(sheet, values, { header = false, stripe = false } = {}) {
   values.forEach((value, index) => {
     const cell = row.getCell(index + 1);
     cell.font = { name: 'Calibri', size: 10, bold: header, color: { argb: ink } };
-    cell.alignment = { horizontal: header ? 'center' : 'left', vertical: 'middle', wrapText: true };
+    cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     cell.border = border;
     if (header || stripe) cell.fill = fill(header ? 'EDF2EE' : 'F7FAF7');
     const usable = Math.floor(sheet.getColumn(index + 1).width * 1.05);
@@ -48,7 +48,6 @@ export async function scheduleXlsx(shifts) {
         paperSize: 9, orientation: 'portrait',
         fitToPage: true, fitToWidth: 1, fitToHeight: 0,
       },
-      headerFooter: { oddFooter: '&RPágina &P de &N' },
     });
     for (let column = 1; column <= count; column++) {
       sheet.getColumn(column).width = column === count ? 22 : column % 2 ? 23 : 15;

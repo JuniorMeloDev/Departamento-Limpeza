@@ -211,13 +211,7 @@ export function register(eventId, { shiftIds, ...volunteer }) {
       FROM unnest($3::uuid[]) AS chosen(id)
     `, [eventId, registrationId, shiftIds]);
     await client.query('SELECT fill_shift_vacancies(id) FROM unnest($1::uuid[]) AS shifts(id)', [shiftIds]);
-    const { rows: slots } = await client.query(`
-      SELECT a.shift_id, a.sector_id IS NULL AS waiting,
-        left(p.starts_at::text, 5) AS start_time, left(p.ends_at::text, 5) AS end_time
-      FROM assignments a LEFT JOIN work_periods p ON p.id = a.work_period_id
-      WHERE a.registration_id = $1
-    `, [registrationId]);
-    return { status: 'saved', slots };
+    return { status: 'saved' };
   });
 }
 

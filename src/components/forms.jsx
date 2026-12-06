@@ -474,29 +474,11 @@ export function RegistrationForm({ action, shifts }) {
   const days = groupDays(shifts);
 
   if (state?.success) {
-    const statuses = new Map(state.slots?.map((slot) => [slot.shift_id, slot]));
     return (
       <section className="panel confirmation" role="status">
         <CheckCircle2 size={34} aria-hidden="true" />
         <h2>{state.success}</h2>
-        {statuses.size > 0 && (
-          <ul className="confirmation-slots">
-            {shifts.filter(({ id }) => statuses.has(id)).map(({ id, day, period }) => {
-              const slot = statuses.get(id);
-              return (
-                <li key={id}>
-                  <span className="date-label">{dayLabel(day)} · {periodLabel(period)}
-                    {slot.start_time && ` · ${workPeriodLabel(slot.start_time, slot.end_time)}`}
-                  </span>
-                  <strong>{slot.waiting ? 'Na reserva' : 'Vaga confirmada'}</strong>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        {state.slots?.some(({ waiting }) => waiting) && (
-          <p className="muted">Se surgir uma vaga compatível, sua inscrição poderá passar para a escala.</p>
-        )}
+        <p className="muted">Sua disponibilidade foi registrada. A organização confirmará a escala em breve.</p>
         <p className="muted">Para alterar sua disponibilidade, fale com a organização do evento.</p>
       </section>
     );
