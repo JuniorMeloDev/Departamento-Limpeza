@@ -40,6 +40,7 @@ strong, label, summary { overflow-wrap: anywhere; }
 .eyebrow { color: var(--green); font-size: .8rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: clamp(1rem, 4vw, 1.65rem); }
 .panel h2 + p { margin-top: .3rem; }
+.panel p + p.muted { margin-top: .35rem; }
 .stack { display: grid; gap: 1.15rem; }
 .stack > button { justify-self: start; }
 .form-fields { gap: .95rem; }
@@ -55,7 +56,19 @@ legend:first-letter { text-transform: uppercase; }
 .button:hover:not(:disabled) { background: var(--green-deep); }
 .button.secondary { color: var(--green-deep); background: white; border-color: var(--line); }
 .button.secondary:hover, .button.quiet:hover { background: var(--green-tint); }
+.button.tint { color: var(--green-deep); background: var(--green-tint); border-color: #b7d4c0; }
+.button.tint:hover:not(:disabled) { background: #d4e7da; }
+.button.pdf { color: #8c2c2b; background: #fdf2f1; border-color: #e8c5c2; }
+.button.pdf:hover:not(:disabled) { background: #f8e4e2; }
+.button.excel { color: #1c5d3a; background: #edf7f0; border-color: #b7d9c2; }
+.button.excel:hover:not(:disabled) { background: #dcf0e2; }
 .button.quiet { color: var(--green-deep); background: transparent; }
+.button.danger { background: #982e2d; }
+.button.danger:hover:not(:disabled) { background: #762322; }
+.button.danger-soft { color: #8c2c2b; background: #fdf2f1; border-color: #e8c5c2; }
+.button.danger-soft:hover:not(:disabled) { background: #f8e4e2; }
+.button.danger-quiet { background: transparent; color: #8c2c2b; }
+.button.danger-quiet:hover:not(:disabled) { background: #f8e9e7; }
 .actions, .inline-options { display: flex; align-items: center; gap: .65rem; flex-wrap: wrap; }
 .check { display: flex; align-items: center; gap: .45rem; font-weight: 550; cursor: pointer; }
 .check input { accent-color: var(--green); width: 1.1rem; height: 1.1rem; margin: 0; }
@@ -110,11 +123,39 @@ legend:first-letter { text-transform: uppercase; }
 .schedule > summary small { display: block; color: var(--muted); }
 .schedule > summary > svg { color: var(--green); }
 .shift-content { padding: 0 1rem .75rem; }
-.shift-tools { display: grid; gap: .65rem; padding-block: .6rem .85rem; }
-.shift-supervisors { padding: .65rem .8rem; border: 1px solid var(--line); border-radius: 8px; }
-.shift-supervisors > summary { cursor: pointer; font-weight: 650; }
-.shift-supervisors > p { margin-top: .45rem; }
-.supervisor-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .5rem; padding-top: .65rem; }
+.shift-tools { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: .6rem 1rem; padding-block: .6rem .85rem; }
+.shift-management { display: flex; flex-wrap: wrap; align-items: start; gap: .65rem; }
+:is(.shift-management > .dialog-trigger, .shift-exports) > .button { min-height: 44px; }
+.roster-dialog {
+  width: min(42rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: clamp(1rem, 4vw, 1.55rem);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.roster-dialog.compact { max-width: 30rem; }
+.roster-dialog::backdrop { background: #14291f9c; }
+.roster-dialog .form-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.roster-dialog .full-field { grid-column: 1 / -1; }
+.supervisor-list { border-top: 1px solid var(--line); padding-top: .9rem; display: grid; gap: .5rem; }
+.supervisor-list ul { list-style: none; padding: 0; margin: 0; }
+.supervisor-list .person + .person { border-top: 1px solid var(--line); margin-top: .5rem; }
+.dialog-heading { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.dialog-heading .icon-button { flex-shrink: 0; }
+.choice-options { display: flex; flex-wrap: wrap; gap: .45rem; }
+.choice-option { position: relative; display: block; max-width: 100%; cursor: pointer; }
+.choice-label { display: grid; align-content: center; min-height: 44px; padding: .5rem .7rem; border: 1px solid var(--line); border-radius: 8px; }
+.choice-label small { color: var(--muted); font-weight: 400; }
+.choice-option input:checked + .choice-label { background: var(--green-tint); border-color: var(--green); color: var(--green-deep); }
+.choice-option input:focus-visible + .choice-label { outline: 3px solid #438762; outline-offset: 2px; }
+.choice-option:has(input:disabled) { cursor: default; }
+.choice-option input:disabled + .choice-label { background: var(--canvas); color: var(--muted); }
+.dialog-actions { justify-content: flex-end; }
+.dialog-trigger > .feedback { margin-top: .35rem; }
 .schedule-sector { padding: .8rem .15rem; border-top: 1px solid var(--line); }
 .schedule-sector h4 small, .period-heading small { color: var(--muted); font-weight: 400; }
 .period-heading { padding: .55rem .65rem; background: var(--green-tint); border-radius: 7px; }
@@ -122,11 +163,12 @@ legend:first-letter { text-transform: uppercase; }
 .schedule-sector ul, .sector-list { padding: 0; list-style: none; }
 .schedule-sector p { font-size: .9rem; }
 .person { padding-top: .55rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
-.person span, .reserve-list span { display: block; font-size: .88rem; }
+.person-actions, .reserve-person { display: flex; flex-wrap: wrap; align-items: start; gap: .5rem; max-width: 100%; }
+.reserve-person { justify-content: space-between; }
+.person-contact span { display: block; font-size: .88rem; }
 .person a:hover, .reserve-list a:hover { text-decoration: underline; }
 .reserve-list { padding-left: 1.45rem; }
 .reserve-list li { padding: .45rem 0 0 .15rem; }
-.inline-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: .45rem; }
 .sector-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 5.5rem 7rem;
@@ -151,7 +193,6 @@ legend:first-letter { text-transform: uppercase; }
 .sector-edit .feedback { grid-row: 3; margin-top: .3rem; }
 .sector-status { display: grid; grid-area: 1 / 3; }
 .sector-row .button, .sector-row input[name=name], .sector-create .button { min-height: 44px; }
-.move { max-width: 100%; width: 20rem; }
 .panel > .stack, .sector-list { margin-top: .7rem; }
 
 @media (max-width: 720px) {
@@ -176,20 +217,30 @@ legend:first-letter { text-transform: uppercase; }
     background: var(--green-deep);
   }
   .sidebar nav a { flex-direction: column; justify-content: center; gap: .25rem; padding: .35rem; font-size: .875rem; }
-  .admin-main { padding-block: 1.4rem; }
-}
-
-@media (max-width: 600px) {
-  .supervisor-form { grid-template-columns: minmax(0, 1fr); }
-  .supervisor-form .button { justify-self: start; }
-  .sector-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .admin-main { padding-block: 1.25rem; }
+  .page-head { margin-bottom: 1.15rem; }
+  .share-panel { margin-bottom: 1.25rem; }
+  .share-panel .actions { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .share-panel .actions form { grid-column: 1 / -1; display: grid; }
+  .section-head { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+  .section-head > .actions:last-child { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .shift-tools { display: grid; grid-template-columns: minmax(0, 1fr); gap: .65rem; }
+  .shift-management, .shift-exports { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
+  .shift-management .dialog-trigger { display: grid; }
+  :is(.shift-management > .dialog-trigger, .shift-exports) > .button { padding-inline: .6rem; }
+  .sector-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; padding-block: 1rem; }
   .sector-edit { grid-row: 1 / span 4; }
   .sector-edit > input { grid-area: 1 / 1 / 2 / -1; }
-  .sector-edit .sector-options { padding-block: .35rem; }
+  .sector-edit .sector-options { padding-block: .35rem; gap: .6rem 1rem; }
   .sector-edit > button { grid-area: 3 / 1; }
   .sector-edit .feedback { grid-row: 4; }
   .sector-status { grid-area: 3 / 2; }
   .sector-create > button { justify-self: stretch; }
+}
+
+@media (max-width: 600px) {
+  .roster-dialog .form-fields { grid-template-columns: minmax(0, 1fr); }
+  .dialog-actions > button { flex: 1 1 auto; }
 }
 
 @media (max-width: 420px) {

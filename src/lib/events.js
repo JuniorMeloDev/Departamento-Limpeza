@@ -32,32 +32,34 @@ export async function getEvent(id, slug = null) {
 }
 
 export async function getSectors() {
-  const { rows } = await db().query('SELECT id, name, active, required_sex, capacity FROM sectors ORDER BY position');
+  const { rows } = await db().query('SELECT id, name, active, required_sex, capacity, manual_only FROM sectors ORDER BY position');
   return rows;
 }
 
 export async function getSectorSupervisors(eventId) {
   const { rows } = await db().query(`
-    SELECT a.shift_id, a.sector_id, a.names
-    FROM sector_supervisors a JOIN shifts s ON s.id = a.shift_id WHERE s.event_id = $1
+    SELECT a.id, a.shift_id, a.sector_id, a.name, a.phone
+    FROM sector_supervisor_contacts a JOIN shifts s ON s.id = a.shift_id
+    WHERE s.event_id = $1
+    ORDER BY a.created_at, a.name
   `, [eventId]);
   return rows;
 }
 
-export async function saveSectorSupervisors(eventId, shiftId, sectorId, names) {
-  if (!names.length) {
-    await db().query(`
-      DELETE FROM sector_supervisors a USING shifts s
-      WHERE a.shift_id = s.id AND s.event_id = $1 AND s.id = $2 AND a.sector_id = $3
-    `, [eventId, shiftId, sectorId]);
-    return true;
-  }
+export async function addSectorSupervisor(eventId, shiftId, sectorId, name, phone) {
   const { rowCount } = await db().query(`
-    INSERT INTO sector_supervisors (shift_id, sector_id, names)
-    SELECT s.id, t.id, $4 FROM shifts s CROSS JOIN sectors t
+    INSERT INTO sector_supervisor_contacts (shift_id, sector_id, name, phone)
+    SELECT s.id, t.id, $4, $5 FROM shifts s CROSS JOIN sectors t
     WHERE s.event_id = $1 AND s.id = $2 AND t.id = $3
-    ON CONFLICT (shift_id, sector_id) DO UPDATE SET names = excluded.names
-  `, [eventId, shiftId, sectorId, names]);
+  `, [eventId, shiftId, sectorId, name, phone]);
+  return rowCount > 0;
+}
+
+export async function removeSectorSupervisor(eventId, shiftId, supervisorId) {
+  const { rowCount } = await db().query(`
+    DELETE FROM sector_supervisor_contacts a USING shifts s
+    WHERE a.shift_id = s.id AND s.event_id = $1 AND s.id = $2 AND a.id = $3
+  `, [eventId, shiftId, supervisorId]);
   return rowCount > 0;
 }
 
@@ -145,16 +147,22 @@ export function saveEvent(id, name, shifts) {
   });
 }
 
-export function saveSector(id, name, requiredSex, capacity) {
+export function saveSector(id, name, requiredSex, capacity, manualOnly = false) {
   return transaction(async (client) => {
     // Catalog writes exclude allocations. Event-scoped operations acquire the catalog lock first.
     await client.query('LOCK TABLE sectors IN SHARE ROW EXCLUSIVE MODE');
     if (!id) {
-      await client.query('INSERT INTO sectors (name, required_sex, capacity) VALUES ($1, $2, $3)', [name, requiredSex, capacity]);
-      if (capacity > 0) await fillWaitingShifts(client);
+      await client.query(
+        'INSERT INTO sectors (name, required_sex, capacity, manual_only) VALUES ($1, $2, $3, $4)',
+        [name, requiredSex, capacity, manualOnly],
+      );
+      if (capacity > 0 && !manualOnly) await fillWaitingShifts(client);
       return 'saved';
     }
-    const { rows: [previous] } = await client.query('SELECT active, capacity, required_sex FROM sectors WHERE id = $1', [id]);
+    const { rows: [previous] } = await client.query(
+      'SELECT active, capacity, required_sex, manual_only FROM sectors WHERE id = $1',
+      [id],
+    );
     if (requiredSex && previous?.required_sex !== requiredSex) {
       const { rowCount } = await client.query(`
         SELECT 1 FROM assignments a
@@ -163,8 +171,12 @@ export function saveSector(id, name, requiredSex, capacity) {
       `, [id, requiredSex]);
       if (rowCount) return 'incompatible';
     }
-    await client.query('UPDATE sectors SET name = $2, required_sex = $3, capacity = $4 WHERE id = $1', [id, name, requiredSex, capacity]);
-    if (previous?.active && (capacity > previous.capacity || previous.required_sex !== requiredSex)) {
+    await client.query(
+      'UPDATE sectors SET name = $2, required_sex = $3, capacity = $4, manual_only = $5 WHERE id = $1',
+      [id, name, requiredSex, capacity, manualOnly],
+    );
+    if (previous?.active && !manualOnly
+      && (previous.manual_only || capacity > previous.capacity || previous.required_sex !== requiredSex)) {
       await fillWaitingShifts(client);
     }
     return 'saved';

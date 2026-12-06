@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { authConfigured, requireAdmin, signIn, signOut } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { addVolunteer, moveAssignment, register, removeVolunteer, saveEvent, saveSector, saveSectorSupervisors, setSectorActive } from '@/lib/events';
+import { addSectorSupervisor, addVolunteer, moveAssignment, register, removeSectorSupervisor, removeVolunteer, saveEvent, saveSector, setSectorActive } from '@/lib/events';
 import { cleanText, isEventDay, isUuid, periods, phoneDigits, sexOptions } from '@/lib/schedule';
 
 export async function login(_, form) {
@@ -98,8 +98,9 @@ export async function updateSector(id, _, form) {
   }
   const bathroom = /\bbanheiros?\s+(masculino|feminino)s?\b/i.exec(name);
   const requiredSex = bathroom?.[1].toLowerCase() || selection || null;
+  const manualOnly = form.get('manualOnly') === 'on';
   try {
-    if (await saveSector(id, name, requiredSex, capacity) === 'incompatible') {
+    if (await saveSector(id, name, requiredSex, capacity, manualOnly) === 'incompatible') {
       return { error: 'Mova os voluntários que não atendem à restrição antes de salvar o setor.' };
     }
   } catch (error) {
@@ -117,19 +118,31 @@ export async function changeSectorStatus(id, active) {
   revalidatePath('/admin/setores');
 }
 
-export async function updateSectorSupervisors(eventId, shiftId, sectorId, _, form) {
+export async function addSupervisor(eventId, shiftId, _, form) {
   await requireAdmin();
-  const content = form.get('supervisors');
-  if (typeof content !== 'string' || content.length > 2000) {
-    return { error: 'Informe os nomes dos responsáveis, um por linha.' };
-  }
-  const names = [...new Set(content.split(/\r?\n/).map(cleanText).filter(Boolean))];
-  if (names.some((name) => name.length > 120)) return { error: 'Cada nome deve ter até 120 caracteres.' };
-  if (!(await saveSectorSupervisors(eventId, shiftId, sectorId, names))) {
+  if (!isUuid(eventId) || !isUuid(shiftId)) return { error: 'Turno indisponível.' };
+  const name = cleanText(form.get('name'));
+  const phone = phoneDigits(form.get('phone'));
+  const sectorId = form.get('sectorId');
+  if (!name || name.length > 120) return { error: 'Informe o nome do responsável.' };
+  if (!/^\d{10,11}$/.test(phone)) return { error: 'Informe um telefone com DDD.' };
+  if (!isUuid(sectorId)) return { error: 'Selecione um setor.' };
+  if (!(await addSectorSupervisor(eventId, shiftId, sectorId, name, phone))) {
     return { error: 'O setor ou o turno já não está disponível.' };
   }
   revalidatePath(`/admin/eventos/${eventId}`);
-  return { success: 'Responsáveis atualizados.' };
+  return { success: 'Responsável adicionado.' };
+}
+
+export async function deleteSupervisor(eventId, shiftId, _, form) {
+  await requireAdmin();
+  const supervisorId = form.get('supervisorId');
+  if (!isUuid(eventId) || !isUuid(shiftId) || !isUuid(supervisorId)) return { error: 'Responsável indisponível.' };
+  if (!(await removeSectorSupervisor(eventId, shiftId, supervisorId))) {
+    return { error: 'Responsável não encontrado.' };
+  }
+  revalidatePath(`/admin/eventos/${eventId}`);
+  return { success: 'Responsável removido.' };
 }
 
 function readDestination(value) {

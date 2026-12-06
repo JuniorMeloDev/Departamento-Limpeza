@@ -25,6 +25,15 @@ function SectorRestriction({ requiredSex }) {
   );
 }
 
+function SectorManualOnly({ manualOnly = false }) {
+  return (
+    <label className="check">
+      <input type="checkbox" name="manualOnly" defaultChecked={manualOnly} />
+      Adicionar voluntário
+    </label>
+  );
+}
+
 export default async function SectorsPage() {
   await requireAdmin();
   const sectors = process.env.DATABASE_URL ? await getSectors() : null;
@@ -43,6 +52,7 @@ export default async function SectorsPage() {
               <div className="sector-options">
                 <SectorCapacity />
                 <SectorRestriction />
+                <SectorManualOnly />
               </div>
               <SubmitButton>Adicionar setor</SubmitButton>
             </ActionForm>
@@ -52,6 +62,7 @@ export default async function SectorsPage() {
             <p className="muted">A capacidade vale para cada horário de trabalho. Se o turno estiver sem horários, vale para o turno inteiro. Use 0 para bloquear novas alocações.</p>
             <p className="muted">Ao desativar um setor, as alocações existentes continuam na escala.</p>
             <p className="muted">Banheiros masculinos e femininos recebem a restrição correspondente pelo nome.</p>
+            <p className="muted">Setores com "Adicionar voluntário" marcado não entram no sorteio do link e recebem apenas alocações manuais.</p>
             <ul className="sector-list">
               {sectors.map((sector) => (
                 <li key={sector.id} className="sector-row">
@@ -61,12 +72,13 @@ export default async function SectorsPage() {
                     <div className="sector-options">
                       <SectorCapacity capacity={sector.capacity} key={sector.capacity} />
                       <SectorRestriction requiredSex={sector.required_sex} key={sector.required_sex ?? 'unrestricted'} />
+                      <SectorManualOnly manualOnly={sector.manual_only} key={String(sector.manual_only)} />
                       {!sector.active && <span className="pill">Inativo</span>}
                     </div>
-                    <SubmitButton className="button secondary">Salvar</SubmitButton>
+                    <SubmitButton className="button">Salvar</SubmitButton>
                   </ActionForm>
                   <form className="sector-status" action={changeSectorStatus.bind(null, sector.id, !sector.active)}>
-                    <SubmitButton className="button quiet">{sector.active ? 'Desativar' : 'Reativar'}</SubmitButton>
+                    <SubmitButton className={sector.active ? 'button danger-soft' : 'button tint'}>{sector.active ? 'Desativar' : 'Reativar'}</SubmitButton>
                   </form>
                 </li>
               ))}

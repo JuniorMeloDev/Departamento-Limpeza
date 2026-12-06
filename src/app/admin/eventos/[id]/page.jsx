@@ -1,8 +1,8 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { CalendarDays, ExternalLink, Users } from 'lucide-react';
-import { changeAssignment, changeEventStatus, updateSectorSupervisors } from '@/app/actions';
-import { ActionForm, CopyLink, SubmitButton } from '@/components/forms';
+import { addSupervisor, addVolunteerManually, changeAssignment, changeEventStatus, deleteSupervisor, deleteVolunteer } from '@/app/actions';
+import { CopyLink, DeleteVolunteerForm, ManualVolunteerForm, MoveVolunteerForm, SectorSupervisorsDialog, SubmitButton } from '@/components/forms';
 import { requireAdmin } from '@/lib/auth';
 import { getAssignments, getEvent, getSectors, getSectorSupervisors } from '@/lib/events';
 import { canWorkInSector, dayLabel, formatPhone, isUuid, periodLabel, scheduleWorkPeriods, sectorRestrictions } from '@/lib/schedule';
@@ -11,11 +11,16 @@ export const metadata = { title: 'Escala do evento' };
 
 function PersonContact({ person }) {
   return (
-    <div>
+    <div className="person-contact">
       <strong>{person.name}</strong>
       <span className="muted">{person.congregation} · <a href={`tel:+55${person.phone}`}>{formatPhone(person.phone)}</a></span>
     </div>
   );
+}
+
+function DeletePerson({ eventId, shiftId, person }) {
+  return <DeleteVolunteerForm name={person.name} multipleShifts={person.multipleShifts}
+    action={deleteVolunteer.bind(null, eventId, person.registration_id, shiftId)} />;
 }
 
 function PeriodSchedule({ eventId, shiftId, period, sectors, bySector, available }) {
@@ -40,18 +45,13 @@ function PeriodSchedule({ eventId, shiftId, period, sectors, bySector, available
                     <li key={person.registration_id} className="person">
                       <PersonContact person={person} />
                       {!canWorkInSector(person.sex, sector) && <span className="error">Revise esta alocação</span>}
-                      {destinations.length > 0 && (
-                        <ActionForm className="inline-form move"
-                          action={changeAssignment.bind(null, eventId, person.registration_id, shiftId)}>
-                          <select name="destination" aria-label={`Destino de ${person.name}`} defaultValue="" required>
-                            <option value="" disabled>Mover para…</option>
-                            {destinations.map(({ sector, period, value }) => (
-                              <option key={value} value={value}>{sector.name}{period.label && ` · ${period.label}`}</option>
-                            ))}
-                          </select>
-                          <SubmitButton className="button secondary">Mover</SubmitButton>
-                        </ActionForm>
-                      )}
+                      <div className="person-actions">
+                        {destinations.length > 0 && (
+                          <MoveVolunteerForm name={person.name} available={destinations}
+                            action={changeAssignment.bind(null, eventId, person.registration_id, shiftId)} />
+                        )}
+                        <DeletePerson eventId={eventId} shiftId={shiftId} person={person} />
+                      </div>
                     </li>
                   );
                 })}
@@ -71,34 +71,22 @@ function ExportButtons({ eventId, shiftId }) {
   const query = shiftId ? `?turno=${shiftId}` : '';
   const label = shiftId ? 'do turno' : 'da escala';
   return (
-    <div className="actions">
-      <a className="button secondary" href={`${path}/pdf${query}`} target="_blank" rel="noreferrer">PDF {label}</a>
-      <a className="button secondary" href={`${path}/xlsx${query}`}>Excel {label}</a>
+    <div className={shiftId ? 'actions shift-exports' : 'actions'}>
+      <a className="button pdf" href={`${path}/pdf${query}`} target="_blank" rel="noreferrer">PDF {label}</a>
+      <a className="button excel" href={`${path}/xlsx${query}`}>Excel {label}</a>
     </div>
   );
 }
 
 function ShiftSupervisors({ eventId, shift, sectors, supervisors }) {
-  const bySector = new Map(supervisors.map(({ sector_id, names }) => [sector_id, names]));
   return (
-    <details className="shift-supervisors">
-      <summary>Responsáveis por setor</summary>
-      <p className="muted">Informe um nome por linha. Os responsáveis valem para todos os horários deste turno.</p>
-      {sectors.map((sector) => {
-        const names = bySector.get(sector.id)?.join('\n') ?? '';
-        const fieldId = `supervisors-${shift.id}-${sector.id}`;
-        return (
-          <ActionForm key={sector.id} className="supervisor-form"
-            action={updateSectorSupervisors.bind(null, eventId, shift.id, sector.id)}>
-            <div className="select-field">
-              <label htmlFor={fieldId}>{sector.name}</label>
-              <textarea id={fieldId} name="supervisors" rows={2} maxLength={2000} defaultValue={names} key={names} />
-            </div>
-            <SubmitButton className="button secondary">Salvar responsáveis</SubmitButton>
-          </ActionForm>
-        );
-      })}
-    </details>
+    <SectorSupervisorsDialog
+      sectors={sectors}
+      supervisors={supervisors}
+      shiftLabel={`${dayLabel(shift.day)} · ${periodLabel(shift.period)}`}
+      addAction={addSupervisor.bind(null, eventId, shift.id)}
+      deleteAction={deleteSupervisor.bind(null, eventId, shift.id)}
+    />
   );
 }
 
@@ -119,11 +107,17 @@ function ShiftSchedule({ eventId, shift, sectors, assignments, supervisors, expa
       </summary>
       <div className="shift-content">
         <div className="shift-tools">
+          <div className="shift-management">
+            {shift.active && (
+              <ManualVolunteerForm action={addVolunteerManually.bind(null, eventId, shift.id)} available={available} sectors={sectors}
+                shiftLabel={`${dayLabel(shift.day)} · ${periodLabel(shift.period)}`} />
+            )}
+            <ShiftSupervisors eventId={eventId} shift={shift} supervisors={supervisors}
+              sectors={sectors.filter((sector) => sector.active
+                || supervisors.some(({ sector_id }) => sector_id === sector.id)
+                || assignments.some(({ sector_id }) => sector_id === sector.id))} />
+          </div>
           <ExportButtons eventId={eventId} shiftId={shift.id} />
-          <ShiftSupervisors eventId={eventId} shift={shift} supervisors={supervisors}
-            sectors={sectors.filter((sector) => sector.active
-              || supervisors.some(({ sector_id }) => sector_id === sector.id)
-              || assignments.some(({ sector_id }) => sector_id === sector.id))} />
         </div>
         {groups.map(({ period, bySector }) => (
           <PeriodSchedule key={period.id ?? 'whole-shift'} eventId={eventId} shiftId={shift.id}
@@ -134,7 +128,14 @@ function ShiftSchedule({ eventId, shift, sectors, assignments, supervisors, expa
           <div className="between"><h3>Reserva do turno</h3><span className="pill">{reserve.length} na reserva</span></div>
           {reserve.length ? (
             <ol className="reserve-list">
-              {reserve.map((person) => <li key={person.registration_id}><PersonContact person={person} /></li>)}
+              {reserve.map((person) => (
+                <li key={person.registration_id}>
+                  <div className="reserve-person">
+                    <PersonContact person={person} />
+                    <DeletePerson eventId={eventId} shiftId={shift.id} person={person} />
+                  </div>
+                </li>
+              ))}
             </ol>
           ) : <p className="muted">Sem voluntários na reserva.</p>}
         </section>
@@ -150,10 +151,13 @@ export default async function EventPage({ params }) {
   const event = await getEvent(id);
   if (!event) notFound();
   const [sectors, assignments, supervisors] = await Promise.all([getSectors(), getAssignments(id), getSectorSupervisors(id)]);
-  const byShift = Object.groupBy(assignments, ({ shift_id }) => shift_id);
+  const byVolunteer = Object.groupBy(assignments, ({ registration_id }) => registration_id);
+  const byShift = Object.groupBy(assignments.map((person) => ({
+    ...person, multipleShifts: byVolunteer[person.registration_id].length > 1,
+  })), ({ shift_id }) => shift_id);
   const supervisorsByShift = Object.groupBy(supervisors, ({ shift_id }) => shift_id);
   const visibleShifts = event.shifts.filter((shift) => shift.active || byShift[shift.id] || supervisorsByShift[shift.id]);
-  const volunteers = new Set(assignments.map(({ registration_id }) => registration_id)).size;
+  const volunteers = Object.keys(byVolunteer).length;
   const path = `/inscricao/${event.public_slug ?? id}`;
 
   return (

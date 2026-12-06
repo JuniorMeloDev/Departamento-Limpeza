@@ -40,11 +40,14 @@ export function buildScheduleReport(event, sectors, assignments, supervisors, sh
   return shifts.map((shift) => {
     const people = byShift[shift.id] ?? [];
     const groups = scheduleWorkPeriods(shift, people.filter(({ sector_id }) => sector_id));
-    const namesBySector = new Map((supervisorsByShift[shift.id] ?? []).map(({ sector_id, names }) => [sector_id, names]));
-    const sections = sectors.flatMap((sector, index) =>
-      sector.active || namesBySector.has(sector.id) || people.some(({ sector_id }) => sector_id === sector.id)
-        ? sectorBlocks(shift, sector, sectorColors[index % sectorColors.length], groups, namesBySector.get(sector.id) ?? [])
-        : []);
+    const supervisorsBySector = Object.groupBy(supervisorsByShift[shift.id] ?? [], ({ sector_id }) => sector_id);
+    const sections = sectors.flatMap((sector, index) => {
+      const sectorSupervisors = (supervisorsBySector[sector.id] ?? []).map(({ name, phone }) =>
+        phone ? `${name} (${formatPhone(phone)})` : name);
+      return sector.active || sectorSupervisors.length || people.some(({ sector_id }) => sector_id === sector.id)
+        ? sectorBlocks(shift, sector, sectorColors[index % sectorColors.length], groups, sectorSupervisors)
+        : [];
+    });
     const reserve = people.filter(({ sector_id }) => !sector_id);
     if (reserve.length) {
       sections.push({
