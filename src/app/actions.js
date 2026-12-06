@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { authConfigured, requireAdmin, signIn, signOut } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { moveAssignment, register, saveEvent, saveSector, setSectorActive } from '@/lib/events';
+import { addVolunteer, moveAssignment, register, removeVolunteer, saveEvent, saveSector, saveSectorSupervisors, setSectorActive } from '@/lib/events';
 import { cleanText, isEventDay, isUuid, periods, phoneDigits, sexOptions } from '@/lib/schedule';
 
 export async function login(_, form) {
@@ -117,36 +117,102 @@ export async function changeSectorStatus(id, active) {
   revalidatePath('/admin/setores');
 }
 
+export async function updateSectorSupervisors(eventId, shiftId, sectorId, _, form) {
+  await requireAdmin();
+  const content = form.get('supervisors');
+  if (typeof content !== 'string' || content.length > 2000) {
+    return { error: 'Informe os nomes dos responsáveis, um por linha.' };
+  }
+  const names = [...new Set(content.split(/\r?\n/).map(cleanText).filter(Boolean))];
+  if (names.some((name) => name.length > 120)) return { error: 'Cada nome deve ter até 120 caracteres.' };
+  if (!(await saveSectorSupervisors(eventId, shiftId, sectorId, names))) {
+    return { error: 'O setor ou o turno já não está disponível.' };
+  }
+  revalidatePath(`/admin/eventos/${eventId}`);
+  return { success: 'Responsáveis atualizados.' };
+}
+
+function readDestination(value) {
+  const [sectorId, workPeriodId, extra] = typeof value === 'string' ? value.split(':') : [];
+  if (!isUuid(sectorId) || extra !== undefined || (workPeriodId && !isUuid(workPeriodId))) return null;
+  return { sectorId, workPeriodId: workPeriodId || null };
+}
+
 export async function changeAssignment(eventId, registrationId, shiftId, _, form) {
   await requireAdmin();
-  const destination = form.get('destination');
-  const [sectorId, workPeriodId, extra] = typeof destination === 'string' ? destination.split(':') : [];
-  if (!isUuid(sectorId) || extra !== undefined || (workPeriodId && !isUuid(workPeriodId))) {
-    return { error: 'Escolha um destino.' };
-  }
-  if (!(await moveAssignment(eventId, registrationId, shiftId, sectorId, workPeriodId || null))) {
+  const destination = readDestination(form.get('destination'));
+  if (!destination) return { error: 'Escolha um destino.' };
+  if (!(await moveAssignment(eventId, registrationId, shiftId, destination.sectorId, destination.workPeriodId))) {
     return { error: 'A troca não está disponível. Atualize a escala e confira as vagas do setor.' };
   }
   revalidatePath(`/admin/eventos/${eventId}`);
   return { success: 'Alocação atualizada.' };
 }
 
-export async function submitRegistration(eventId, _, form) {
-  if (!isUuid(eventId)) return { error: 'Evento indisponível.' };
+function readVolunteer(form) {
   const name = cleanText(form.get('name'));
   const phone = phoneDigits(form.get('phone'));
   const congregation = cleanText(form.get('congregation'));
   const sex = form.get('sex');
-  const shiftIds = [...new Set(form.getAll('shift'))];
   if (name.length > 120 || name.split(' ').length < 2) return { error: 'Informe seu nome completo.' };
   if (!/^\d{10,11}$/.test(phone)) return { error: 'Informe um telefone com DDD.' };
   if (!congregation || congregation.length > 120) return { error: 'Informe sua congregação.' };
   if (!sexOptions.some(({ value }) => value === sex)) return { error: 'Selecione o sexo.' };
+  return { name, phone, congregation, sex };
+}
+
+export async function addVolunteerManually(eventId, shiftId, _, form) {
+  await requireAdmin();
+  if (!isUuid(eventId) || !isUuid(shiftId)) return { error: 'Turno indisponível.' };
+  const volunteer = readVolunteer(form);
+  if (volunteer.error) return volunteer;
+  const selection = form.get('destination');
+  const destination = readDestination(selection);
+  if (selection !== 'auto' && !destination) return { error: 'Escolha um destino ou a alocação automática.' };
+  try {
+    const result = await addVolunteer(eventId, shiftId, volunteer, destination);
+    if (result === 'duplicate') return { error: 'Esta pessoa já está inscrita neste turno.' };
+    if (result === 'sex-mismatch') return { error: 'O sexo informado difere da inscrição já cadastrada para esta pessoa.' };
+    if (result === 'no-vacancy') return { error: 'A vaga escolhida não está disponível para esta pessoa.' };
+    if (result === 'unavailable') return { error: 'Este turno já não está disponível.' };
+    revalidatePath('/admin');
+    revalidatePath(`/admin/eventos/${eventId}`);
+    return { success: result === 'waiting' ? 'Voluntário adicionado à reserva.' : 'Voluntário adicionado à escala.' };
+  } catch (error) {
+    console.error('Falha ao cadastrar voluntário', error.code);
+    return { error: 'Não foi possível cadastrar o voluntário. Tente novamente.' };
+  }
+}
+
+export async function deleteVolunteer(eventId, registrationId, shiftId, _, form) {
+  await requireAdmin();
+  const scope = form.get('scope') ?? 'shift';
+  if (![eventId, registrationId, shiftId].every(isUuid) || !['shift', 'event'].includes(scope)) {
+    return { error: 'Inscrição indisponível.' };
+  }
+  try {
+    if (!(await removeVolunteer(eventId, registrationId, shiftId, scope === 'event'))) {
+      return { error: 'Esta inscrição já foi retirada.' };
+    }
+    revalidatePath('/admin');
+    revalidatePath(`/admin/eventos/${eventId}`);
+    return { success: 'Voluntário excluído.' };
+  } catch (error) {
+    console.error('Falha ao excluir voluntário', error.code);
+    return { error: 'Não foi possível excluir o voluntário. Tente novamente.' };
+  }
+}
+
+export async function submitRegistration(eventId, _, form) {
+  if (!isUuid(eventId)) return { error: 'Evento indisponível.' };
+  const volunteer = readVolunteer(form);
+  if (volunteer.error) return volunteer;
+  const shiftIds = [...new Set(form.getAll('shift'))];
   if (!shiftIds.length || shiftIds.length > 24 || shiftIds.some((id) => !isUuid(id))) {
     return { error: 'Selecione ao menos um turno disponível.' };
   }
   try {
-    const result = await register(eventId, { name, phone, congregation, sex, shiftIds });
+    const result = await register(eventId, { ...volunteer, shiftIds });
     if (result.status === 'closed') return { error: 'As inscrições para este evento estão encerradas.' };
     if (result.status === 'unavailable') return { error: 'Os turnos mudaram. Atualize a página e selecione novamente.' };
     return { success: 'Inscrição recebida.', slots: result.slots };

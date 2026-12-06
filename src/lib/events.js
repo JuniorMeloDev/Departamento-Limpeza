@@ -36,12 +36,37 @@ export async function getSectors() {
   return rows;
 }
 
+export async function getSectorSupervisors(eventId) {
+  const { rows } = await db().query(`
+    SELECT a.shift_id, a.sector_id, a.names
+    FROM sector_supervisors a JOIN shifts s ON s.id = a.shift_id WHERE s.event_id = $1
+  `, [eventId]);
+  return rows;
+}
+
+export async function saveSectorSupervisors(eventId, shiftId, sectorId, names) {
+  if (!names.length) {
+    await db().query(`
+      DELETE FROM sector_supervisors a USING shifts s
+      WHERE a.shift_id = s.id AND s.event_id = $1 AND s.id = $2 AND a.sector_id = $3
+    `, [eventId, shiftId, sectorId]);
+    return true;
+  }
+  const { rowCount } = await db().query(`
+    INSERT INTO sector_supervisors (shift_id, sector_id, names)
+    SELECT s.id, t.id, $4 FROM shifts s CROSS JOIN sectors t
+    WHERE s.event_id = $1 AND s.id = $2 AND t.id = $3
+    ON CONFLICT (shift_id, sector_id) DO UPDATE SET names = excluded.names
+  `, [eventId, shiftId, sectorId, names]);
+  return rowCount > 0;
+}
+
 export async function getAssignments(eventId) {
   const { rows } = await db().query(`
     SELECT a.shift_id, a.work_period_id, a.sector_id, a.registration_id, r.name, r.phone, r.congregation, r.sex
     FROM assignments a JOIN registrations r ON r.id = a.registration_id
     WHERE a.event_id = $1
-    ORDER BY CASE WHEN a.sector_id IS NULL THEN r.created_at END,
+    ORDER BY CASE WHEN a.sector_id IS NULL THEN a.joined_at END,
       CASE WHEN a.sector_id IS NULL THEN r.id END, lower(r.name), r.id
   `, [eventId]);
   return rows;
@@ -50,6 +75,20 @@ export async function getAssignments(eventId) {
 async function lockEvent(client, id) {
   const { rows } = await client.query('SELECT id, open FROM events WHERE id = $1 FOR UPDATE', [id]);
   return rows[0];
+}
+
+async function lockRoster(client, eventId) {
+  await client.query('LOCK TABLE sectors IN SHARE MODE');
+  return lockEvent(client, eventId);
+}
+
+async function insertRegistration(client, eventId, { name, phone, congregation, sex }) {
+  const { rows } = await client.query(`
+    INSERT INTO registrations (event_id, name, phone, congregation, sex, created_at)
+    VALUES ($1, $2, $3, $4, $5, clock_timestamp())
+    ON CONFLICT (event_id, phone, lower(name)) DO NOTHING RETURNING id
+  `, [eventId, name, phone, congregation, sex]);
+  return rows[0]?.id;
 }
 
 async function fillWaitingShifts(client, eventId = null) {
@@ -140,10 +179,9 @@ export function setSectorActive(id, active) {
   });
 }
 
-export function register(eventId, { name, phone, congregation, sex, shiftIds }) {
+export function register(eventId, { shiftIds, ...volunteer }) {
   return transaction(async (client) => {
-    await client.query('LOCK TABLE sectors IN SHARE MODE');
-    const event = await lockEvent(client, eventId);
+    const event = await lockRoster(client, eventId);
     if (!event?.open) return { status: 'closed' };
 
     const { rowCount } = await client.query(`
@@ -151,34 +189,94 @@ export function register(eventId, { name, phone, congregation, sex, shiftIds }) 
     `, [eventId, shiftIds]);
     if (rowCount !== shiftIds.length) return { status: 'unavailable' };
 
-    const { rows } = await client.query(`
-      INSERT INTO registrations (event_id, name, phone, congregation, sex, created_at)
-      VALUES ($1, $2, $3, $4, $5, clock_timestamp())
-      ON CONFLICT (event_id, phone, lower(name)) DO NOTHING RETURNING id
-    `, [eventId, name, phone, congregation, sex]);
-    if (!rows.length) return { status: 'saved' };
+    const registrationId = await insertRegistration(client, eventId, volunteer);
+    if (!registrationId) return { status: 'saved' };
 
     // Reserve a place in each chosen shift's queue before filling seats in arrival order.
     await client.query(`
       INSERT INTO assignments (event_id, registration_id, shift_id)
       SELECT $1, $2, chosen.id
       FROM unnest($3::uuid[]) AS chosen(id)
-    `, [eventId, rows[0].id, shiftIds]);
+    `, [eventId, registrationId, shiftIds]);
     await client.query('SELECT fill_shift_vacancies(id) FROM unnest($1::uuid[]) AS shifts(id)', [shiftIds]);
     const { rows: slots } = await client.query(`
       SELECT a.shift_id, a.sector_id IS NULL AS waiting,
         left(p.starts_at::text, 5) AS start_time, left(p.ends_at::text, 5) AS end_time
       FROM assignments a LEFT JOIN work_periods p ON p.id = a.work_period_id
       WHERE a.registration_id = $1
-    `, [rows[0].id]);
+    `, [registrationId]);
     return { status: 'saved', slots };
+  });
+}
+
+export function addVolunteer(eventId, shiftId, volunteer, destination) {
+  return transaction(async (client) => {
+    if (!(await lockRoster(client, eventId))) return 'unavailable';
+    const shift = await client.query('SELECT id FROM shifts WHERE event_id = $1 AND id = $2 AND active', [eventId, shiftId]);
+    if (!shift.rowCount) return 'unavailable';
+
+    const { rows: [existing] } = await client.query(`
+      SELECT r.id, r.sex, EXISTS (
+        SELECT 1 FROM assignments a WHERE a.registration_id = r.id AND a.shift_id = $4
+      ) AS assigned
+      FROM registrations r WHERE r.event_id = $1 AND r.phone = $2 AND lower(r.name) = lower($3)
+    `, [eventId, volunteer.phone, volunteer.name, shiftId]);
+    if (existing?.assigned) return 'duplicate';
+    if (existing?.sex && existing.sex !== volunteer.sex) return 'sex-mismatch';
+
+    if (destination) {
+      const available = await client.query(`
+        SELECT 1 FROM available_work_slots($1)
+        WHERE sector_id = $2 AND work_period_id IS NOT DISTINCT FROM $3::uuid
+          AND (required_sex IS NULL OR required_sex = $4)
+      `, [shiftId, destination.sectorId, destination.workPeriodId, volunteer.sex]);
+      if (!available.rowCount) return 'no-vacancy';
+    }
+
+    const registrationId = existing?.id ?? await insertRegistration(client, eventId, volunteer);
+    if (existing && !existing.sex) {
+      await client.query('UPDATE registrations SET sex = $2 WHERE id = $1', [registrationId, volunteer.sex]);
+    }
+    await client.query(`
+      INSERT INTO assignments (event_id, registration_id, shift_id, sector_id, work_period_id)
+      VALUES ($1, $2, $3, $4, $5)
+    `, [eventId, registrationId, shiftId, destination?.sectorId ?? null, destination?.workPeriodId ?? null]);
+    if (existing && !existing.sex) {
+      await fillWaitingShifts(client, eventId);
+    } else if (!destination) {
+      await client.query('SELECT fill_shift_vacancies($1)', [shiftId]);
+    }
+    const { rows: [assignment] } = await client.query(`
+      SELECT sector_id FROM assignments WHERE registration_id = $1 AND shift_id = $2
+    `, [registrationId, shiftId]);
+    return assignment.sector_id ? 'assigned' : 'waiting';
+  });
+}
+
+export function removeVolunteer(eventId, registrationId, shiftId, fromEvent) {
+  return transaction(async (client) => {
+    if (!(await lockRoster(client, eventId))) return false;
+    const { rows: removed } = await client.query(`
+      DELETE FROM assignments WHERE event_id = $1 AND registration_id = $2
+        AND ($4::boolean OR shift_id = $3)
+      RETURNING shift_id, sector_id
+    `, [eventId, registrationId, shiftId, fromEvent]);
+    if (!removed.length) return false;
+    await client.query(`
+      DELETE FROM registrations r WHERE r.event_id = $1 AND r.id = $2
+        AND NOT EXISTS (SELECT 1 FROM assignments a WHERE a.registration_id = r.id)
+    `, [eventId, registrationId]);
+    const freed = removed.filter(({ sector_id }) => sector_id).map(({ shift_id }) => shift_id);
+    if (freed.length) {
+      await client.query('SELECT fill_shift_vacancies(id) FROM unnest($1::uuid[]) AS shifts(id)', [freed]);
+    }
+    return true;
   });
 }
 
 export function moveAssignment(eventId, registrationId, shiftId, sectorId, workPeriodId = null) {
   return transaction(async (client) => {
-    await client.query('LOCK TABLE sectors IN SHARE MODE');
-    if (!(await lockEvent(client, eventId))) return false;
+    if (!(await lockRoster(client, eventId))) return false;
     const { rowCount } = await client.query(`
       UPDATE assignments a SET sector_id = s.sector_id, work_period_id = s.work_period_id
       FROM registrations r, available_work_slots($3) s

@@ -25,6 +25,18 @@ export function workPeriodLabel(start, end) {
   return `${start} às ${end}`;
 }
 
+export function scheduleWorkPeriods(shift, assigned) {
+  const byPeriod = Object.groupBy(assigned, ({ work_period_id }) => work_period_id);
+  const hasWorkPeriods = shift.workPeriods.some(({ active }) => active);
+  const workPeriods = shift.workPeriods.filter(({ id, active }) => active || byPeriod[id])
+    .map((period) => ({ ...period, label: workPeriodLabel(period.start, period.end) }));
+  if (!hasWorkPeriods || byPeriod.null) {
+    const label = hasWorkPeriods ? 'Sem horário definido' : workPeriods.length ? 'Turno inteiro' : null;
+    workPeriods.push({ id: null, active: !hasWorkPeriods, label });
+  }
+  return workPeriods.map((period) => ({ period, bySector: Object.groupBy(byPeriod[period.id] ?? [], ({ sector_id }) => sector_id) }));
+}
+
 const dateFormatter = new Intl.DateTimeFormat('pt-BR', {
   weekday: 'long', day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC',
 });
